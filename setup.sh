@@ -56,7 +56,7 @@ fi
 
 # Add Docker's official GPG key:
 apt update
-apt install ca-certificates curl
+apt install -y ca-certificates curl
 install -m 0755 -d /etc/apt/keyrings
 curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
 chmod a+r /etc/apt/keyrings/docker.asc
@@ -75,12 +75,21 @@ apt update
 # Install Docker
 apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 
-usermod -aG docker $USER
-
-newgrp docker
+#
+# Avoid `newgrp docker` here:
+# - `newgrp` starts a new shell and is not reliable in non-interactive scripts (can block/break execution).
+# - Group membership changes don't apply to the *current* process tree anyway; they require a new login session.
+#
+# Root can access Docker without being in the `docker` group; add the invoking sudo user (if any) for future shells.
+if [[ -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]]; then
+  usermod -aG docker "${SUDO_USER}"
+  echo "Added ${SUDO_USER} to the docker group. Re-login is required for this to take effect." >&2
+else
+  echo "Skipping docker-group membership update (no non-root SUDO_USER detected)." >&2
+fi
 
 # Install go
-apt install golang
+apt install -y golang
 
 # Install runner software
 mkdir actions-runner && cd actions-runner
@@ -96,3 +105,5 @@ tar xzf ./actions-runner-osx-x64-2.331.0.tar.gz
 ./svc.sh install
 
 ./svc.sh start
+
+echo "Succesfully started service"
