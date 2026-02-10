@@ -54,6 +54,33 @@ if [[ ${EUID:-$(id -u)} -ne 0 ]]; then
   exit 1
 fi
 
+# We need a non-root user for the runner configuration step. GitHub's runner
+# config writes per-user state and should not be executed as root.
+RUNNER_USER="${SUDO_USER:-}"
+if [[ -z "${RUNNER_USER}" || "${RUNNER_USER}" == "root" ]]; then
+  echo "Error: no non-root invoking user detected. Run this via sudo from your normal user, e.g.:" >&2
+  echo "  sudo -E ./setup.sh --url ... --token ... --name ..." >&2
+  exit 1
+fi
+
+runner_exec() {
+  # Run a bash command string as the non-root runner user.
+  local cmd="$1"
+  if command -v runuser >/dev/null 2>&1; then
+    runuser -u "${RUNNER_USER}" -- bash -lc "${cmd}"
+  else
+    su -s /bin/bash "${RUNNER_USER}" -c "${cmd}"
+  fi
+}
+
+RUNNER_HOME="$(getent passwd "${RUNNER_USER}" | cut -d: -f6)"
+if [[ -z "${RUNNER_HOME}" || ! -d "${RUNNER_HOME}" ]]; then
+  echo "Error: could not determine home directory for user: ${RUNNER_USER}" >&2
+  exit 1
+fi
+
+RUNNER_DIR="${RUNNER_HOME}/actions-runner"
+
 # Add Docker's official GPG key:
 apt update
 apt install -y ca-certificates curl
@@ -92,7 +119,8 @@ fi
 apt install -y golang
 
 # Install runner software
-mkdir actions-runner && cd actions-runner
+install -d -m 0755 -o "${RUNNER_USER}" -g "${RUNNER_USER}" "${RUNNER_DIR}"
+cd "${RUNNER_DIR}"
 
 curl -o actions-runner-osx-x64-2.331.0.tar.gz -L https://github.com/actions/runner/releases/download/v2.331.0/actions-runner-osx-x64-2.331.0.tar.gz
 
@@ -100,7 +128,11 @@ echo "0bcba2dd55eb429620f3184cebaa2e403e99dbf2b621e5858203c3aca3900878  actions-
 
 tar xzf ./actions-runner-osx-x64-2.331.0.tar.gz
 
-./config.sh --unattended --url "$RUNNER_URL" --token "$RUNNER_TOKEN" --name "$RUNNER_NAME"
+chown -R "${RUNNER_USER}:${RUNNER_USER}" "${RUNNER_DIR}"
+
+# Run config as the regular user, not as root.
+CONFIG_ARGS=(--unattended --url "$RUNNER_URL" --token "$RUNNER_TOKEN" --name "$RUNNER_NAME")
+runner_exec "cd $(printf %q "${RUNNER_DIR}") && ./config.sh $(printf '%q ' "${CONFIG_ARGS[@]}")"
 
 ./svc.sh install
 
